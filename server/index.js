@@ -84,6 +84,7 @@ app.use('/api/settings', require('./routes/settings'));
 app.use('/api/public', require('./routes/public'));
 app.use('/api/inventory', require('./routes/inventory'));
 app.use('/api/platform', require('./routes/platform-sync'));
+app.use('/api/coupons', require('./routes/coupons'));
 
 // Poll for scrape requests triggered via the UI
 setInterval(async () => {

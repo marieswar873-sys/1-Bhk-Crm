@@ -98,6 +98,20 @@ function initDb() {
     CREATE TABLE IF NOT EXISTS sync_log (
       id TEXT PRIMARY KEY, table_name TEXT NOT NULL, last_synced TEXT DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS coupons (
+      id TEXT PRIMARY KEY, outlet_id TEXT NOT NULL,
+      code TEXT NOT NULL, name TEXT,
+      discount_type TEXT NOT NULL DEFAULT 'flat',
+      discount_value REAL NOT NULL DEFAULT 0,
+      min_order_value REAL DEFAULT 0,
+      max_discount REAL,
+      valid_from TEXT, valid_to TEXT,
+      usage_limit INTEGER, used_count INTEGER DEFAULT 0,
+      applicable_order_types TEXT DEFAULT '["dine-in","takeaway","delivery"]',
+      is_active INTEGER DEFAULT 1,
+      synced_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(outlet_id, code)
+    );
     CREATE TABLE IF NOT EXISTS inventory_items (
       id TEXT PRIMARY KEY, outlet_id TEXT NOT NULL REFERENCES outlets(id),
       name TEXT NOT NULL, unit TEXT NOT NULL DEFAULT 'kg',

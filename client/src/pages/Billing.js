@@ -64,6 +64,11 @@ export default function Billing() {
   const [variantPopup, setVariantPopup] = useState(null);
   const [discountType, setDiscountType] = useState('flat'); // flat | percent
   const [discountValue, setDiscountValue] = useState('');
+  const [coupons, setCoupons] = useState([]);
+  const [promoCode, setPromoCode] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState(null);
+  const [promoError, setPromoError] = useState('');
+  const [promoSyncing, setPromoSyncing] = useState(false);
   const [deliveryCharge, setDeliveryCharge] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [emailingReport, setEmailingReport] = useState(false);
@@ -73,13 +78,54 @@ export default function Billing() {
   const [dayReportLoading, setDayReportLoading] = useState(false);
 
   const loadMenu = () => {
-    Promise.all([api.get('/menu/items'), api.get('/menu/categories'), api.get('/tables'), api.get('/settings')])
-      .then(([items, cats, tbls, sett]) => {
+    Promise.all([api.get('/menu/items'), api.get('/menu/categories'), api.get('/tables'), api.get('/settings'), api.get('/coupons').catch(() => ({ data: [] }))])
+      .then(([items, cats, tbls, sett, coup]) => {
         setMenuItems(items.data);
         setCategories(cats.data);
         setTables(tbls.data);
         setSettings(sett.data);
+        setCoupons(coup.data || []);
       });
+  };
+
+  const applyPromoCode = () => {
+    if (!promoCode.trim()) return;
+    setPromoError('');
+    const code = promoCode.trim().toUpperCase();
+    const coupon = coupons.find(c => c.code === code && c.is_active);
+    if (!coupon) { setPromoError('Invalid or inactive promo code'); return; }
+    const now = new Date();
+    if (coupon.valid_from && new Date(coupon.valid_from) > now) { setPromoError('Promo not yet active'); return; }
+    if (coupon.valid_to && new Date(coupon.valid_to) < now) { setPromoError('Promo code expired'); return; }
+    if (coupon.min_order_value && grandSubtotal < coupon.min_order_value) {
+      setPromoError(`Min order ₹${coupon.min_order_value} required`); return;
+    }
+    const types = typeof coupon.applicable_order_types === 'string'
+      ? JSON.parse(coupon.applicable_order_types) : (coupon.applicable_order_types || []);
+    if (types.length && !types.includes(orderType)) {
+      setPromoError(`Not valid for ${orderType} orders`); return;
+    }
+    if (coupon.usage_limit && coupon.used_count >= coupon.usage_limit) { setPromoError('Usage limit reached'); return; }
+    let discount_applied = 0;
+    if (coupon.discount_type === 'flat') {
+      discount_applied = Math.min(coupon.discount_value, grandSubtotal);
+    } else {
+      discount_applied = Math.round(grandSubtotal * Math.min(coupon.discount_value, 100) / 100 * 100) / 100;
+      if (coupon.max_discount) discount_applied = Math.min(discount_applied, coupon.max_discount);
+    }
+    setAppliedPromo({ ...coupon, discount_applied });
+  };
+
+  const syncCoupons = async () => {
+    setPromoSyncing(true);
+    try {
+      const r = await api.post('/coupons/sync');
+      const coup = await api.get('/coupons');
+      setCoupons(coup.data || []);
+      toast.success(`Synced ${r.data.synced} coupons from cloud`);
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Sync failed');
+    } finally { setPromoSyncing(false); }
   };
 
   const loadActiveOrders = useCallback(() => {
@@ -205,7 +251,9 @@ export default function Billing() {
     return Math.round((parseFloat(currentOrder?.delivery_charges || 0)) * 100) / 100;
   })();
   const discountAmt = Math.round((discountType === 'percent' ? (grandSubtotal * Math.min(parseFloat(discountValue) || 0, 100) / 100) : Math.min(parseFloat(discountValue) || 0, grandSubtotal)) * 100) / 100;
-  const grandTotal = Math.round((grandSubtotal + grandTax + grandPacking + grandDelivery - discountAmt) * 100) / 100;
+  const promoAmt = appliedPromo ? (appliedPromo.discount_applied || 0) : 0;
+  const totalDiscount = discountAmt + promoAmt;
+  const grandTotal = Math.round((grandSubtotal + grandTax + grandPacking + grandDelivery - totalDiscount) * 100) / 100;
 
   // === KOT PRINT ===
   const printKot = (kotNumber, orderNumber, type, tableNum, items) => {
@@ -363,9 +411,11 @@ export default function Billing() {
   // Apply discount to order object for printing
   const applyDiscount = (order) => ({
     ...order,
-    discount_amount: discountAmt,
+    discount_amount: totalDiscount,
     discount_type: discountType,
     discount_value: discountValue,
+    coupon_code: appliedPromo?.code || null,
+    coupon_discount: promoAmt || null,
     total: grandTotal,
   });
 
@@ -374,8 +424,8 @@ export default function Billing() {
     if (!currentOrder) return;
     if (newItems.length > 0) return toast.error('Send pending items to kitchen first');
     printBill(applyDiscount(currentOrder), existingItems);
-    await api.patch(`/orders/${currentOrder.id}/bill-printed`, { discount_amount: discountAmt, discount_type: discountType, discount_value: discountValue });
-    setCurrentOrder(prev => ({ ...prev, bill_printed: 1, discount_amount: discountAmt, total: grandTotal }));
+    await api.patch(`/orders/${currentOrder.id}/bill-printed`, { discount_amount: totalDiscount, discount_type: discountType, discount_value: discountValue, coupon_code: appliedPromo?.code || null, coupon_discount: promoAmt || null });
+    setCurrentOrder(prev => ({ ...prev, bill_printed: 1, discount_amount: totalDiscount, total: grandTotal }));
     setMode('payment');
     toast.success('Bill printed');
   };
@@ -386,7 +436,7 @@ export default function Billing() {
     if (newItems.length > 0) return toast.error('Send pending items to kitchen first');
     printBill(applyDiscount(currentOrder), existingItems);
     try {
-      await api.post(`/orders/${currentOrder.id}/quick-pay`, { method, discount_amount: discountAmt, discount_type: discountType, discount_value: discountValue });
+      await api.post(`/orders/${currentOrder.id}/quick-pay`, { method, discount_amount: totalDiscount, discount_type: discountType, discount_value: discountValue, coupon_code: appliedPromo?.code || null, coupon_discount: promoAmt || null });
       toast.success(`Bill printed & paid via ${method}!`);
       resetToNew();
       loadActiveOrders();
@@ -411,7 +461,7 @@ export default function Billing() {
     if (!currentOrder) return;
     if (newItems.length > 0) return toast.error('Send pending items to kitchen first');
     try {
-      await api.post(`/orders/${currentOrder.id}/quick-pay`, { method, discount_amount: discountAmt, discount_type: discountType, discount_value: discountValue });
+      await api.post(`/orders/${currentOrder.id}/quick-pay`, { method, discount_amount: totalDiscount, discount_type: discountType, discount_value: discountValue, coupon_code: appliedPromo?.code || null, coupon_discount: promoAmt || null });
       toast.success(`Order closed (no print) — paid via ${method}!`);
       resetToNew();
       loadActiveOrders();
@@ -499,6 +549,9 @@ export default function Billing() {
     setDeliveryAddress('');
     setDiscountValue('');
     setDiscountType('flat');
+    setPromoCode('');
+    setAppliedPromo(null);
+    setPromoError('');
     setEditingPrices({});
     setKotLoading(false);
   };
@@ -827,6 +880,39 @@ export default function Billing() {
                 placeholder="0" />
               {discountAmt > 0 && <span style={{ fontSize: 11, color: '#e53935', marginLeft: 4 }}>-₹{discountAmt.toFixed(0)}</span>}
             </div>
+
+            {/* Promo Code Row */}
+            <div style={{ marginTop: 4, marginBottom: 4, background: '#f1faf3', border: '1px solid #c8e6c9', borderRadius: 6, padding: '6px 8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 3 }}>
+                <span style={{ fontSize: 11, color: '#2e7d32', fontWeight: 700 }}>🎟 Promo Code</span>
+                <button onClick={syncCoupons} disabled={promoSyncing} title="Sync coupons from cloud"
+                  style={{ marginLeft: 'auto', fontSize: 10, padding: '1px 6px', border: '1px solid #81c784', borderRadius: 4, background: '#fff', color: '#388e3c', cursor: 'pointer' }}>
+                  {promoSyncing ? '⏳' : '☁ Sync'}
+                </button>
+              </div>
+              {appliedPromo ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, background: '#c8e6c9', borderRadius: 4, padding: '3px 6px' }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#1b5e20', flex: 1 }}>✓ {appliedPromo.code}</span>
+                  <span style={{ fontSize: 11, color: '#e53935', fontWeight: 700 }}>-₹{promoAmt.toFixed(2)}</span>
+                  <button onClick={() => { setAppliedPromo(null); setPromoCode(''); setPromoError(''); }}
+                    style={{ background: 'none', border: 'none', fontSize: 14, color: '#888', cursor: 'pointer', padding: '0 2px', lineHeight: 1 }}>×</button>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <input type="text" value={promoCode}
+                    onChange={e => { setPromoCode(e.target.value.toUpperCase().replace(/\s/g, '')); setPromoError(''); }}
+                    onKeyDown={e => e.key === 'Enter' && applyPromoCode()}
+                    placeholder="Enter code"
+                    style={{ flex: 1, fontSize: 12, padding: '3px 6px', border: '1px solid #81c784', borderRadius: 4, textTransform: 'uppercase' }} />
+                  <button onClick={applyPromoCode} disabled={!promoCode.trim()}
+                    style={{ fontSize: 11, padding: '3px 10px', background: promoCode.trim() ? '#388e3c' : '#ccc', color: '#fff', border: 'none', borderRadius: 4, cursor: promoCode.trim() ? 'pointer' : 'default', fontWeight: 700 }}>
+                    Apply
+                  </button>
+                </div>
+              )}
+              {promoError && <div style={{ fontSize: 10, color: '#e53935', marginTop: 2 }}>{promoError}</div>}
+            </div>
+
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 17, fontWeight: 700, color: '#1a1a2e', marginTop: 4 }}>
               <span>Total</span><span>₹{grandTotal.toFixed(2)}</span>
             </div>
