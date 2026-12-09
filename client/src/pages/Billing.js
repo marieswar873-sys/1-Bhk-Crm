@@ -370,7 +370,7 @@ export default function Billing() {
     try {
       const { data } = await api.post('/orders', {
         order_type: orderType, table_id: orderType === 'dine_in' ? tableId : null,
-        customer_name: customerName || null, customer_phone: customerPhone || null,
+        customer_name: customerName || null, customer_phone: customerPhone || null, customer_email: customerEmail || null,
         delivery_charges: orderType === 'delivery' ? (parseFloat(deliveryCharge) || 0) : 0,
         delivery_address: orderType === 'delivery' ? (deliveryAddress || null) : null,
         items: newItems.map(c => ({ menu_item_id: c.menu_item_id, variant_id: c.variant_id, quantity: c.quantity, price_delta: c.price - c.base_price, packing_charge_override: c.packing_charge })),
@@ -432,14 +432,6 @@ export default function Billing() {
     toast.success('Bill printed');
   };
 
-  // Send loyalty email notification via cloud (best-effort, non-blocking)
-  const sendLoyaltyNotify = () => {
-    const phone = currentOrder?.customer_phone || customerPhone;
-    if (phone && customerEmail) {
-      api.post('/orders/loyalty-notify', { phone, email: customerEmail }).catch(() => {});
-    }
-  };
-
   // Bill & Paid (print bill + mark paid in one click)
   const billAndPay = async (method) => {
     if (!currentOrder) return;
@@ -447,7 +439,6 @@ export default function Billing() {
     printBill(applyDiscount(currentOrder), existingItems);
     try {
       await api.post(`/orders/${currentOrder.id}/quick-pay`, { method, discount_amount: totalDiscount, discount_type: discountType, discount_value: discountValue, coupon_code: appliedPromo?.code || null, coupon_discount: promoAmt || null });
-      sendLoyaltyNotify();
       toast.success(`Bill printed & paid via ${method}!`);
       resetToNew();
       loadActiveOrders();
@@ -460,7 +451,6 @@ export default function Billing() {
     if (!currentOrder) return;
     try {
       await api.post(`/orders/${currentOrder.id}/quick-pay`, { method });
-      sendLoyaltyNotify();
       toast.success(`Paid via ${method}!`);
       resetToNew();
       loadActiveOrders();
@@ -474,7 +464,6 @@ export default function Billing() {
     if (newItems.length > 0) return toast.error('Send pending items to kitchen first');
     try {
       await api.post(`/orders/${currentOrder.id}/quick-pay`, { method, discount_amount: totalDiscount, discount_type: discountType, discount_value: discountValue, coupon_code: appliedPromo?.code || null, coupon_discount: promoAmt || null });
-      sendLoyaltyNotify();
       toast.success(`Order closed (no print) — paid via ${method}!`);
       resetToNew();
       loadActiveOrders();

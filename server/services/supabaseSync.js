@@ -103,7 +103,7 @@ async function syncMenu(apiKey) {
 
 async function syncOrders(apiKey) {
   const db = getDb();
-  const rows = db.prepare("SELECT * FROM orders WHERE synced = 0 AND status IN ('completed','cancelled') ORDER BY created_at LIMIT 100").all();
+  const rows = db.prepare("SELECT id, order_number, order_type, customer_name, customer_phone, customer_email, status, subtotal, tax_amount, packing_charges, delivery_charges, discount_amount, discount_type, total, payment_method, payment_status, bill_printed, created_at, completed_at FROM orders WHERE synced = 0 AND status IN ('completed','cancelled') ORDER BY created_at LIMIT 100").all();
   if (!rows.length) return;
 
   const orders = rows.map(o => {
@@ -120,6 +120,7 @@ async function syncOrders(apiKey) {
       order_type: normalizeOrderType(o.order_type),
       customer_name: o.customer_name,
       customer_phone: o.customer_phone,
+      customer_email: o.customer_email || null,
       status: o.status,
       subtotal: o.subtotal,
       tax_amount: o.tax_amount,

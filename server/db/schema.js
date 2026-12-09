@@ -56,7 +56,7 @@ function initDb() {
     CREATE TABLE IF NOT EXISTS orders (
       id TEXT PRIMARY KEY, outlet_id TEXT NOT NULL REFERENCES outlets(id),
       order_number TEXT NOT NULL, order_type TEXT NOT NULL CHECK(order_type IN ('dine_in','takeaway','delivery','zomato','swiggy')),
-      table_id TEXT REFERENCES tables_config(id), customer_name TEXT, customer_phone TEXT,
+      table_id TEXT REFERENCES tables_config(id), customer_name TEXT, customer_phone TEXT, customer_email TEXT,
       status TEXT DEFAULT 'active' CHECK(status IN ('active','preparing','ready','served','completed','cancelled')),
       subtotal REAL DEFAULT 0, tax_amount REAL DEFAULT 0, discount_amount REAL DEFAULT 0,
       packing_charges REAL DEFAULT 0, delivery_charges REAL DEFAULT 0, total REAL DEFAULT 0,
@@ -161,6 +161,7 @@ function initDb() {
   // Migrations for existing databases
   try { db.exec(`ALTER TABLE orders ADD COLUMN delivery_charges REAL DEFAULT 0`); } catch {}
   try { db.exec(`ALTER TABLE orders ADD COLUMN delivery_address TEXT`); } catch {}
+  try { db.exec(`ALTER TABLE orders ADD COLUMN customer_email TEXT`); } catch {}
 
   // Fix CHECK constraint on order_type to include 'delivery' (old DBs only had dine_in/takeaway/zomato/swiggy)
   try {

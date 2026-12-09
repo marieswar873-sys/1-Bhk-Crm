@@ -43,7 +43,7 @@ function recalcTotals(db, orderId) {
 }
 
 router.post('/', authMiddleware, (req, res) => {
-  const { order_type, table_id, customer_name, customer_phone, items, notes, delivery_charges, delivery_address } = req.body;
+  const { order_type, table_id, customer_name, customer_phone, customer_email, items, notes, delivery_charges, delivery_address } = req.body;
   if (!order_type || !items?.length) return res.status(400).json({ error: 'Order type and items required' });
   const db = getDb();
   try {
@@ -58,7 +58,7 @@ router.post('/', authMiddleware, (req, res) => {
     const total=Math.round((sub+tax+pack+delivery)*100)/100;
 
     const result = db.transaction(() => {
-      db.prepare('INSERT INTO orders (id,outlet_id,order_number,order_type,table_id,customer_name,customer_phone,subtotal,tax_amount,packing_charges,delivery_charges,delivery_address,total,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(orderId, req.user.outlet_id, orderNumber, order_type, table_id||null, customer_name||null, customer_phone||null, sub, tax, pack, delivery, delivery_address||null, total, notes||null, req.user.id);
+      db.prepare('INSERT INTO orders (id,outlet_id,order_number,order_type,table_id,customer_name,customer_phone,customer_email,subtotal,tax_amount,packing_charges,delivery_charges,delivery_address,total,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(orderId, req.user.outlet_id, orderNumber, order_type, table_id||null, customer_name||null, customer_phone||null, customer_email||null, sub, tax, pack, delivery, delivery_address||null, total, notes||null, req.user.id);
       const kotId = uuid(), kotNum = generateKotNumber(db, req.user.outlet_id);
       db.prepare('INSERT INTO kot_tokens (id,order_id,token_number) VALUES (?,?,?)').run(kotId, orderId, kotNum);
       const ins = db.prepare('INSERT INTO order_items (id,order_id,menu_item_id,variant_id,quantity,unit_price,tax_percent,tax_amount,total,notes,kot_id,packing_charge) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
@@ -188,32 +188,5 @@ router.post('/:id/pay', authMiddleware, (req, res) => {
   res.json({ success: true });
 });
 
-// POST /api/orders/loyalty-notify — save email to loyalty account + trigger points notification email via cloud
-router.post('/loyalty-notify', authMiddleware, async (req, res) => {
-  const { phone, email } = req.body;
-  if (!phone || !email) return res.status(400).json({ error: 'phone and email required' });
-  const { outlet_id } = req.user;
-  const { getDb } = require('../db/schema');
-  const db = getDb();
-  const getSetting = (key) => {
-    const r = db.prepare('SELECT value FROM settings WHERE outlet_id=? AND key=?').get(outlet_id, key);
-    return r?.value || null;
-  };
-  const cloudUrl = getSetting('cloud_api_url');
-  const cloudKey = getSetting('cloud_api_key');
-  if (!cloudUrl || !cloudKey) return res.json({ ok: false, reason: 'cloud not configured' });
-  let fetch;
-  try { fetch = require('node-fetch'); } catch { fetch = global.fetch; }
-  try {
-    await fetch(`${cloudUrl}/api/dashboard/loyalty/update-email`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cloudKey}` },
-      body: JSON.stringify({ phone, email }),
-    });
-    res.json({ ok: true });
-  } catch (e) {
-    res.json({ ok: false, reason: e.message });
-  }
-});
 
 module.exports = router;
