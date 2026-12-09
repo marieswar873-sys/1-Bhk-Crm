@@ -53,6 +53,7 @@ export default function Billing() {
   const [tableId, setTableId] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
 
   const [mode, setMode] = useState('new_order'); // new_order | active_order | payment
   const [activeOrders, setActiveOrders] = useState([]);
@@ -225,6 +226,7 @@ export default function Billing() {
     setExistingItems(data.items || []);
     setCustomerName(data.customer_name || '');
     setCustomerPhone(data.customer_phone || '');
+    setCustomerEmail(data.customer_email || '');
     setOrderType(data.order_type);
     setDeliveryCharge(data.delivery_charges ? String(data.delivery_charges) : '');
     setDeliveryAddress(data.delivery_address || '');
@@ -430,6 +432,14 @@ export default function Billing() {
     toast.success('Bill printed');
   };
 
+  // Send loyalty email notification via cloud (best-effort, non-blocking)
+  const sendLoyaltyNotify = () => {
+    const phone = currentOrder?.customer_phone || customerPhone;
+    if (phone && customerEmail) {
+      api.post('/orders/loyalty-notify', { phone, email: customerEmail }).catch(() => {});
+    }
+  };
+
   // Bill & Paid (print bill + mark paid in one click)
   const billAndPay = async (method) => {
     if (!currentOrder) return;
@@ -437,6 +447,7 @@ export default function Billing() {
     printBill(applyDiscount(currentOrder), existingItems);
     try {
       await api.post(`/orders/${currentOrder.id}/quick-pay`, { method, discount_amount: totalDiscount, discount_type: discountType, discount_value: discountValue, coupon_code: appliedPromo?.code || null, coupon_discount: promoAmt || null });
+      sendLoyaltyNotify();
       toast.success(`Bill printed & paid via ${method}!`);
       resetToNew();
       loadActiveOrders();
@@ -449,6 +460,7 @@ export default function Billing() {
     if (!currentOrder) return;
     try {
       await api.post(`/orders/${currentOrder.id}/quick-pay`, { method });
+      sendLoyaltyNotify();
       toast.success(`Paid via ${method}!`);
       resetToNew();
       loadActiveOrders();
@@ -462,6 +474,7 @@ export default function Billing() {
     if (newItems.length > 0) return toast.error('Send pending items to kitchen first');
     try {
       await api.post(`/orders/${currentOrder.id}/quick-pay`, { method, discount_amount: totalDiscount, discount_type: discountType, discount_value: discountValue, coupon_code: appliedPromo?.code || null, coupon_discount: promoAmt || null });
+      sendLoyaltyNotify();
       toast.success(`Order closed (no print) — paid via ${method}!`);
       resetToNew();
       loadActiveOrders();
@@ -543,6 +556,7 @@ export default function Billing() {
     setNewItems([]);
     setCustomerName('');
     setCustomerPhone('');
+    setCustomerEmail('');
     setTableId('');
     setOrderType('takeaway');
     setDeliveryCharge('');
@@ -761,12 +775,15 @@ export default function Billing() {
 
           {mode === 'new_order' && (
             <>
-              <div style={{ display: 'flex', gap: 6, marginBottom: orderType === 'delivery' ? 6 : 10 }}>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
                 <input placeholder="Customer name" value={customerName} onChange={e => setCustomerName(e.target.value)}
                   style={{ flex: 1, padding: '6px 8px', border: '1px solid #ddd', borderRadius: 6, fontSize: 12 }} />
                 <input placeholder="Phone" value={customerPhone} onChange={e => setCustomerPhone(e.target.value)}
                   style={{ width: 100, padding: '6px 8px', border: '1px solid #ddd', borderRadius: 6, fontSize: 12 }} />
               </div>
+              <input placeholder="Email (loyalty points notification)" value={customerEmail} onChange={e => setCustomerEmail(e.target.value)}
+                type="email"
+                style={{ width: '100%', padding: '6px 8px', border: '1px solid #9c27b0', borderRadius: 6, fontSize: 12, marginBottom: orderType === 'delivery' ? 6 : 10, boxSizing: 'border-box' }} />
               {orderType === 'delivery' && (
                 <textarea placeholder="🛵 Delivery address..." value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)}
                   rows={2} style={{ width: '100%', padding: '6px 8px', border: '1px solid #2196f3', borderRadius: 6, fontSize: 12, resize: 'none', marginBottom: 10, boxSizing: 'border-box' }} />

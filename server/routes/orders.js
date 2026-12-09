@@ -188,4 +188,32 @@ router.post('/:id/pay', authMiddleware, (req, res) => {
   res.json({ success: true });
 });
 
+// POST /api/orders/loyalty-notify — save email to loyalty account + trigger points notification email via cloud
+router.post('/loyalty-notify', authMiddleware, async (req, res) => {
+  const { phone, email } = req.body;
+  if (!phone || !email) return res.status(400).json({ error: 'phone and email required' });
+  const { outlet_id } = req.user;
+  const { getDb } = require('../db/schema');
+  const db = getDb();
+  const getSetting = (key) => {
+    const r = db.prepare('SELECT value FROM settings WHERE outlet_id=? AND key=?').get(outlet_id, key);
+    return r?.value || null;
+  };
+  const cloudUrl = getSetting('cloud_api_url');
+  const cloudKey = getSetting('cloud_api_key');
+  if (!cloudUrl || !cloudKey) return res.json({ ok: false, reason: 'cloud not configured' });
+  let fetch;
+  try { fetch = require('node-fetch'); } catch { fetch = global.fetch; }
+  try {
+    await fetch(`${cloudUrl}/api/dashboard/loyalty/update-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cloudKey}` },
+      body: JSON.stringify({ phone, email }),
+    });
+    res.json({ ok: true });
+  } catch (e) {
+    res.json({ ok: false, reason: e.message });
+  }
+});
+
 module.exports = router;

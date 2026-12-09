@@ -14,8 +14,6 @@ import Import from './pages/Import';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
 import Inventory from './pages/Inventory';
-import PlatformSync from './pages/PlatformSync';
-
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
   if (loading) return null;
@@ -41,7 +39,6 @@ function App() {
             <Route path="reports" element={<Reports />} />
             <Route path="settings" element={<Settings />} />
             <Route path="inventory" element={<Inventory />} />
-            <Route path="platform" element={<PlatformSync />} />
           </Route>
         </Routes>
       </HashRouter>
