@@ -4,6 +4,9 @@ on:
   repository_dispatch:
     types: [build-tenant]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
@@ -53,43 +56,42 @@ jobs:
           echo "EXE_NAME=$($exe.Name)"     >> $env:GITHUB_OUTPUT
           echo "Found: $($exe.FullName)"
 
-      - name: Create GitHub Release
-        id: create_release
-        uses: actions/create-release@v1
+      # Installers go to a private repository. This repository and its logs are public.
+      - name: Store installer in the private repository
+        id: store
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: tenant-${{ github.event.client_payload.tenant_slug }}-${{ github.run_number }}
-          release_name: "${{ github.event.client_payload.tenant_name }} CRM — Build ${{ github.run_number }}"
-          body: |
-            Branded CRM installer for **${{ github.event.client_payload.tenant_name }}**
-            Built automatically by Restro SaaS on ${{ github.run_id }}
-          draft: false
-          prerelease: false
+          GH_TOKEN:       ${{ secrets.INSTALLER_REPO_TOKEN }}
+          INSTALLER_REPO: ${{ github.repository_owner }}/crm-installers
+          TENANT_NAME:    ${{ github.event.client_payload.tenant_name }}
+          TENANT_SLUG:    ${{ github.event.client_payload.tenant_slug }}
+          EXE_PATH:       ${{ steps.find_exe.outputs.EXE_PATH }}
+        run: |
+          if (-not $env:GH_TOKEN) { throw "INSTALLER_REPO_TOKEN secret is not set" }
+          $private = gh api "repos/$env:INSTALLER_REPO" --jq .private
+          if ($private -ne "true") { throw "Installer repository is missing or not private. Nothing was uploaded." }
 
-      - name: Upload installer to release
-        id: upload_asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ${{ steps.find_exe.outputs.EXE_PATH }}
-          asset_name: ${{ steps.find_exe.outputs.EXE_NAME }}
-          asset_content_type: application/octet-stream
+          $slug = $env:TENANT_SLUG -replace '[^a-zA-Z0-9-]', '-'
+          $tag  = "tenant-$slug-$env:GITHUB_RUN_NUMBER"
+          gh release create $tag $env:EXE_PATH --repo $env:INSTALLER_REPO --title "$env:TENANT_NAME CRM - Build $env:GITHUB_RUN_NUMBER" --notes "Built automatically by Restro SaaS" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Could not store the installer" }
 
-      - name: Notify API with download URL
+          $id = gh api "repos/$env:INSTALLER_REPO/releases/tags/$tag" --jq '.assets[0].id'
+          if ($id -notmatch '^\d+$') { throw "Stored installer not found" }
+          echo "ASSET_ID=$id" >> $env:GITHUB_OUTPUT
+
+      - name: Tell the API which installer is ready
         if: ${{ github.event.client_payload.callback_url != '' }}
         shell: pwsh
         env:
           CALLBACK_URL:    ${{ github.event.client_payload.callback_url }}
           TENANT_ID:       ${{ github.event.client_payload.tenant_id }}
-          DOWNLOAD_URL:    ${{ steps.upload_asset.outputs.browser_download_url }}
+          ASSET_ID:        ${{ steps.store.outputs.ASSET_ID }}
           CALLBACK_SECRET: ${{ secrets.BUILD_CALLBACK_SECRET }}
         run: |
           $body = @{
-            tenant_id        = $env:TENANT_ID
-            crm_download_url = $env:DOWNLOAD_URL
+            tenant_id = $env:TENANT_ID
+            asset_id  = $env:ASSET_ID
           } | ConvertTo-Json
 
           $headers = @{ "x-build-secret" = $env:CALLBACK_SECRET; "Content-Type" = "application/json" }
@@ -98,4 +100,4 @@ jobs:
             -Method POST `
             -Headers $headers `
             -Body $body
-          echo "Notified API: $env:DOWNLOAD_URL"
+          echo "API notified"
