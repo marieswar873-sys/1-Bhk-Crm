@@ -25,15 +25,8 @@ jobs:
         run: npm install
         working-directory: client
 
-      - name: Write tenant .env
-        shell: pwsh
-        run: |
-          $apiKey = "${{ github.event.client_payload.tenant_api_key }}"
-          $slug   = "${{ github.event.client_payload.tenant_slug }}"
-          if ($apiKey) {
-            "TENANT_API_KEY=$apiKey" | Out-File -FilePath .env -Encoding utf8
-          }
-
+      # Never pass a restaurant's API key to this workflow: its logs and installers
+      # can be public. The key is typed into the app at activation instead.
       - name: Build tenant installer
         shell: pwsh
         env:
@@ -41,16 +34,13 @@ jobs:
           TENANT_NAME:    ${{ github.event.client_payload.tenant_name }}
           TENANT_SLUG:    ${{ github.event.client_payload.tenant_slug }}
           TENANT_ICON:    ${{ github.event.client_payload.icon_url }}
-          TENANT_API_KEY: ${{ github.event.client_payload.tenant_api_key }}
         run: |
           $name   = $env:TENANT_NAME
           $slug   = $env:TENANT_SLUG
           $icon   = $env:TENANT_ICON
-          $apiKey = $env:TENANT_API_KEY
 
           $args = @("scripts/build-tenant.js", "--name", $name, "--slug", $slug)
           if ($icon)   { $args += @("--icon",    $icon) }
-          if ($apiKey) { $args += @("--api-key", $apiKey) }
 
           node @args
 

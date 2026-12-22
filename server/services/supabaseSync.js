@@ -16,9 +16,10 @@ function getSetting(key) {
   }
 }
 
-// API key resolution: env var (baked at build) → SQLite settings ('cloud_api_key', set by owner in-app)
+// API key resolution: SQLite settings ('cloud_api_key', typed in the app) → env var (development only).
+// The typed key must win, so that replacing a restaurant's key works on installed apps.
 function getApiKey() {
-  return process.env.TENANT_API_KEY || getSetting('cloud_api_key') || null;
+  return getSetting('cloud_api_key') || process.env.TENANT_API_KEY || null;
 }
 
 function getApiUrl() {

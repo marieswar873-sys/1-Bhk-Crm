@@ -37,12 +37,25 @@ function parseArgs() {
   const name = get('--name');
   const slug = get('--slug');
   const icon = get('--icon');
-  const apiKey = get('--api-key');
   if (!name || !slug) {
-    console.error('Usage: node scripts/build-tenant.js --name "Restaurant Name" --slug slug [--icon url-or-path] [--api-key key]');
+    console.error('Usage: node scripts/build-tenant.js --name "Restaurant Name" --slug slug [--icon url-or-path]');
     process.exit(1);
   }
-  return { name, slug, icon, apiKey };
+  return { name, slug, icon };
+}
+
+// Installers may be downloaded by anyone, so none may carry a settings file with keys.
+// Deletes the installer and stops the build if one is found inside the packaged app.
+function assertNoEnvInside(distDir) {
+  const asar = require('@electron/asar');
+  const resources = path.join(distDir, 'win-unpacked', 'resources');
+  const isEnv = (f) => /^\.env(\.|$)/.test(path.basename(f));
+  const found = asar.listPackage(path.join(resources, 'app.asar')).filter(isEnv);
+  const unpacked = path.join(resources, 'app.asar.unpacked');
+  if (fs.existsSync(unpacked)) found.push(...fs.readdirSync(unpacked, { recursive: true }).map(String).filter(isEnv));
+  if (!found.length) return;
+  for (const f of fs.readdirSync(distDir)) if (f.endsWith('.exe')) fs.unlinkSync(path.join(distDir, f));
+  throw new Error(`Build stopped: settings file found inside the app (${found.join(', ')}). Installer deleted.`);
 }
 
 function download(url, dest) {
@@ -88,7 +101,7 @@ async function ensureIcon(iconSrc) {
 }
 
 async function main() {
-  const { name, slug, icon, apiKey } = parseArgs();
+  const { name, slug, icon } = parseArgs();
 
   const safeSlug = slug.replace(/[^a-z0-9-]/gi, '-');
   const safeName = name.replace(/[^a-z0-9 ]/gi, '').trim();
@@ -163,6 +176,8 @@ async function main() {
     // 4. Build
     console.log('\nRunning electron-builder...\n');
     execSync('npm run dist:win', { cwd: ROOT, stdio: 'inherit' });
+    assertNoEnvInside(path.join(ROOT, 'dist'));
+    console.log('Checked: no settings file inside the app');
 
     console.log(`\nDone! Installer at: dist/${artifactName}.exe`);
   } finally {
@@ -181,4 +196,6 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
+
+module.exports = { assertNoEnvInside };

@@ -52,6 +52,8 @@ export default function LicenseGate({ children }) {
       const data = await res.json();
       if (data.active) {
         window.electronAPI.setCloudLicense({ key: apiKey.trim(), status: 'active', ts: Date.now() });
+        // Cloud sync reads its key from settings: save it there too, so a replaced key takes effect
+        await window.electronAPI.setSetting?.('cloud_api_key', apiKey.trim()).catch(() => {});
         // Auto-save restaurant name so app shell can brand itself immediately
         if (data.name && window.electronAPI?.setSetting) {
           await window.electronAPI.setSetting('outlet_name', data.name).catch(() => {});
